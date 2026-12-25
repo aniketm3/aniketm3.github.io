@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Profiling graph neural network training · Aniket Mahajan</title><meta name="description" content="Profiling GNN training in PyG: the GPU was busy 24% of each step. After the fixes, about 4× faster, with the GPU busy 87%.">
-<meta property="og:title" content="Profiling graph neural network training"><meta property="og:description" content="Profiling GNN training in PyG: the GPU was busy 24% of each step. After the fixes, about 4× faster, with the GPU busy 87%."><meta property="og:image" content="https://aniketm3.github.io/og.png">
+<title>Profiling graph neural network training · Aniket Mahajan</title><meta name="description" content="Profiling mini-batch link prediction in PyG: the GPU was busy 24% of each step. Keeping features on the GPU made training about 4× faster, with the GPU busy 87%.">
+<meta property="og:title" content="Profiling graph neural network training"><meta property="og:description" content="Profiling mini-batch link prediction in PyG: the GPU was busy 24% of each step. Keeping features on the GPU made training about 4× faster, with the GPU busy 87%."><meta property="og:image" content="https://aniketm3.github.io/og.png">
 <link rel="icon" href="/favicon.png" type="image/png"><style>@font-face{font-family:Cas;src:url(/fonts/libre-caslon-text-latin-400-normal.woff2)format("woff2");font-display:swap}
 @font-face{font-family:Cas;src:url(/fonts/libre-caslon-text-latin-400-italic.woff2)format("woff2");font-style:italic;font-display:swap}
 *{box-sizing:border-box}html,body{margin:0}p{margin:0 0 1em}ul,ol{margin:0 0 1em}
@@ -11,12 +11,14 @@ body{background:var(--bg);color:var(--ink);font-family:Cas,Georgia,serif}a{color
 .a{padding:4vh 36px}
 sup.fr{font-size:.65em;line-height:0;margin-left:1px}
 .sn{float:left;clear:left;width:calc(33.33vw - 96px);margin-left:calc(-33.33vw + 36px);margin-top:.15em;font-size:.78em;line-height:1.4;color:var(--muted)}.sn sup{font-size:.8em}.ld{position:absolute;pointer-events:none;overflow:visible;z-index:2;transition:opacity .7s ease}.ld path{fill:none;stroke:var(--muted);stroke-width:1;opacity:.7}.js .sn{opacity:0;transform:translateX(6px);transition:opacity .6s ease,transform .6s ease}.js .sn.in{opacity:1;transform:none}@media(prefers-reduced-motion:reduce){.js .sn{opacity:1;transform:none;transition:none}}
-.c{padding:16vh 8vw 18vh 0}.c>*{max-width:28em}.c>table{max-width:34em}td.n,th.n{white-space:nowrap}
+.c{padding:16vh 8vw 18vh 0}.c>*{max-width:31em}.c>table{max-width:34em}td.n,th.n{white-space:nowrap}
 h1{font-weight:400;font-size:1.1em;line-height:1.3;margin:0 0 .3em}.meta{color:var(--muted);margin:0 0 2.4em}
 h2,h3{font-weight:400;font-size:1.08em;margin:2.2em 0 .5em}
 .end{margin-top:3em}ul.c2{padding-left:1.1em}ul.c2 li{margin:0 0 .5em}
-figure{margin:1.8em 0;max-width:34em!important}figure img{width:100%;height:auto;display:block}figcaption{font-size:.85em;color:var(--muted);margin-top:.5em}
+figure{margin:1.8em 0;max-width:31em!important}figure img{width:100%;height:auto;display:block}figcaption{font-size:.85em;color:var(--muted);margin-top:.5em}
 @keyframes up{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}main.c{animation:up .6s cubic-bezier(.2,.6,.2,1) both}a{text-decoration:none;background:linear-gradient(currentColor,currentColor) 0 100%/0 1px no-repeat;transition:background-size .35s ease}a:hover,a:focus-visible{background-size:100% 1px}.c p a,.c li a,.end a{background-size:100% 1px;background-image:linear-gradient(color-mix(in srgb,currentColor 30%,transparent),color-mix(in srgb,currentColor 30%,transparent))}.c p a:hover,.c li a:hover,.end a:hover{background-image:linear-gradient(currentColor,currentColor)}@view-transition{navigation:auto}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.c .b p,.c li,.a .l,main.c{opacity:1!important;transform:none!important}}
+.end{display:flex;gap:16px;align-items:center}.end a.ic{background:none!important;color:var(--muted);display:inline-flex;transition:color .2s}.end a.ic:hover{color:var(--ink)}
+pre{font-family:ui-monospace,Menlo,monospace;font-size:.72em;line-height:1.5;background:color-mix(in srgb,var(--ink) 4%,transparent);padding:.9em 1em;overflow-x:auto;max-width:31em!important;margin:0 0 1.2em}pre code{font-size:1em}ul.body,ol.body{padding-left:1.2em}ul.body li,ol.body li{margin:0 0 .35em}
 code{font-family:ui-monospace,Menlo,monospace;font-size:.78em}
 table{border-collapse:collapse;width:100%;margin:.4em 0 1.6em;font-size:.82em;font-variant-numeric:tabular-nums}
 th{font-weight:400;color:var(--muted);text-align:left;border-bottom:1px solid var(--ink);padding:.3em .8em .3em 0}
@@ -52,7 +54,111 @@ function leader(n,r){
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){leader(e.target,rs[ns.indexOf(e.target)]);io.unobserve(e.target)}}),{rootMargin:"0px 0px -15% 0px"});
 ns.forEach(n=>io.observe(n));
 });</script></head><body><div class="v"><div class="a"><a href="/">← Back</a></div><main class="c">
-<h1>Profiling graph neural network training</h1><p class="meta">December 2026</p><p>When training is slow, the instinct is to look at the model. More often than you'd expect, the answer is that the GPU isn't doing much at all. It's waiting.</p>
-<p>Graph neural networks make this especially visible. I trained a GraphSAGE link predictor with PyG's LinkNeighborLoader<sup class="fr">1</sup><span class="sn"><sup>1</sup> Neighbor sampling is what made GNNs scale (GraphSAGE, Hamilton et al., 2017), but it moves the cost from compute to memory traffic: each batch gathers features for thousands of nodes it touches once.</span> on a Colab T4 and profiled a single training step. The GPU was busy 24% of the time<sup class="fr">2</sup>.<span class="sn"><sup>2</sup> nvidia-smi would have called this GPU busy. Its utilization counts any time a kernel is running in its sample window, so a stalled pipeline can still look healthy. Only a trace shows the gaps.</span> The other 76% it sat idle, waiting on feature vectors to be copied around.</p>
-<p>Fixing where the time actually went, rather than touching the model, made the same model train about 4× faster, and with loader workers added<sup class="fr">3</sup><span class="sn"><sup>3</sup> Workers treat the symptom by overlapping the waiting. The deeper fix is to keep features where the GPU can reach them, which is the idea behind DGL's UVA sampling, where the GPU reads straight from pinned host memory.</span> the GPU was busy 87% of the time. The full article walks through how to measure that, how to find what is actually slow, and what each of PyG's sampling knobs (fanout, batch size, negative sampling, loader workers, temporal sampling) does to both speed and accuracy.</p>
-<p>The lesson carries over to large models: before optimizing anything, find out what the GPU is waiting on.</p><p class="end"><a href="https://medium.com/@aniket.a.mahajan/1c019dbe2092">Read the full article on Medium</a></p></main></div></body></html>
+<h1>Profiling graph neural network training</h1><p class="meta">December 2026</p><p>I trained a GraphSAGE predictor with PyG's LinkNeighborLoader, on a Google Colab T4, and profiled one training step. The GPU was busy for 24% of the time, while the remaining 76% sat idle, waiting for copying feature vectors around.</p>
+<p>This post walks through how to measure that, determine what is actually slow, and how to fix it. By the end, the same model trains about 4x faster and with loader workers added, the GPU is busy 87% of the time. We will also look into the sampling knobs PyG gives us (fanout, batch size, negative sampling, loader workers, temporal sampling) and measure what each one does to both speed and accuracy.</p>
+<p>You can follow along with the full code <a href="https://colab.research.google.com/drive/1Us0YXXjtsRQ2LTQDuiYHeVQDFPicmeFe?usp=sharing">here</a>.</p>
+<h2>Why is GNN training a data problem?</h2>
+<p>When training, the ideal case is the model being the expensive part. The data is a batch of token ids and most of the time goes into the time sucking matrix multiplications on the GPU. Speeding up training usually means making the GPU math faster.</p>
+<p>With a GNN, a relatively light model like a 2-layer GraphSAGE has a few hundred thousand parameters. But every training example drags its neighborhood along with it. To compute one node's embedding you need its neighbors' features and their neighbors' features, etc. On a big graph with enough layers, you can't fit all of that on the GPU at once, so you train on sampled subgraphs instead (GraphSAGE's neighbor sampling)<sup class="fr">1</sup>.<span class="sn"><sup>1</sup> Neighbor sampling is what made GNNs scale (Hamilton, Ying and Leskovec, <i>Inductive Representation Learning on Large Graphs</i>, 2017), but it trades compute for memory traffic: each batch gathers features for thousands of nodes it touches only once. PyG's <a href="https://pytorch-geometric.readthedocs.io/en/latest/tutorial/neighbor_loader.html">neighbor sampling tutorial</a> walks through it.</span> Explicitly, a training step requires:</p>
+<ol class="body"><li>Sampling a few neighbors for every seed node, then a few neighbors of those</li><li>Gathering a copy of the feature vector of every sampled node into one batched tensor</li><li>Copying that tensor to the GPU</li><li>Running the model's actual forward/backward pass and optimizer</li></ol>
+<p>Steps 1–3 run on the CPU, and with 2 layers and a fanout of 15 then 10, one node can pull in 15 + 15 * 10 = 165 other nodes, and every one of them requires its feature row copied onto the GPU. So the cost moves from being compute bound to being bandwidth bound.</p>
+<p>PyG makes neighbor sampling simpler with the <code>LinkNeighborLoader</code>, but every argument to it becomes a knob that introduces an accuracy vs speed tradeoff, similar to other training tools like NVIDIA's Megatron-LM or Microsoft's DeepSpeed.</p>
+<h2>The setup</h2>
+<p><strong>Data:</strong> <a href="https://ogb.stanford.edu/docs/linkprop/#ogbl-collab">ogbl-collab</a> is a graph of academic collaborations. Each node is an author (about 236k of them), with a 128 dimension feature vector from the words in their papers. Two authors are connected if they wrote a paper together that is labeled with the year. The task is to predict which authors will collaborate in the future.</p>
+<p>OGB scores this with Hits@50<sup class="fr">2</sup><span class="sn"><sup>2</sup> From the Open Graph Benchmark (Hu et al., 2020), which fixed a long-standing problem in graph ML: everyone evaluating on their own splits.</span> where each real edge is ranked against 100,000 random author pairs, and it counts as a hit if the model scores within the top 50. For this post, I split the edges with <code>RandomLinkSplit</code> (10% validation, 10% test), the default split, though this turns out to be a problem for this dataset, which I get into at the end.</p>
+<p><strong>Loader:</strong> <code>LinkNeighborLoader</code> takes a batch of positive edges, adds negative ones, and samples a neighborhood around each endpoint:</p>
+<pre><code>from torch_geometric.loader import LinkNeighborLoader
+
+loader = LinkNeighborLoader(
+    train_data,
+    edge_label_index=train_data.edge_label_index,
+    num_neighbors=[15, 10],                      # fanout per layer
+    neg_sampling=dict(mode='binary', amount=1),
+    batch_size=2048,
+    shuffle=True,
+)</code></pre>
+<p><strong>Model:</strong> A 2-layer GraphSAGE encoder with hidden size of 256, plus a small MLP that scores an edge using the element-wise product of the two node embeddings:</p>
+<pre><code>self.predictor = nn.Sequential(nn.Linear(256, 256), nn.ReLU(),
+                               nn.Linear(256, 256), nn.ReLU(), nn.Linear(256, 1))
+
+def score(self, z, edge_index):
+    return self.predictor(z[edge_index[0]] * z[edge_index[1]]).view(-1)</code></pre>
+<p>I originally used a plain dot product, but it ranked very badly (Hits@50 of 0.04) since any two well-connected authors get a high score. Switching to the MLP got it up to 0.16.</p>
+<p>Since this is running in a Colab T4 with 2 cores, I had to keep runs relatively short, so each one trains on 300k edges for 2 epochs. That's enough to see differences in the settings between ablations but nowhere near a fully trained model (OGB estimates ~0.48 for GraphSAGE).</p>
+<h2>Profiling a training step</h2>
+<p><strong>Context managers:</strong> I wrapped each part of the step (<code>next_batch</code>, <code>h2d</code>, <code>forward</code>, <code>backward</code>, <code>optim</code>) in a context manager that opens a <code>torch.profiler.record_function</code> range. This way each phase that I am individually tracking shows up by name in a trace, and times it with a CUDA sync on either side:</p>
+<pre><code>@contextlib.contextmanager
+def phase(self, name):
+    with record_function(name):
+        torch.cuda.synchronize()
+        t0 = time.perf_counter()
+        yield
+        torch.cuda.synchronize()
+        self.times[name].append(time.perf_counter() - t0)</code></pre>
+<p>The syncs help since CUDA kernels run asynchronously, so <code>loss.backward()</code> returns as soon as the kernels are launched, not when they finish. Without this sync, the GPU time gets associated to whichever phase waits for it next.</p>
+<p><strong>Splitting the loader:</strong> <code>next(loader)</code> does two things: (1) sampling which nodes go in the batch then (2) gathering their feature vectors. I timed each one separately, which the notebook goes into deeper.</p>
+<p>The baseline, averaged over 30 steps:</p>
+<figure><img src="baseline-breakdown.webp" alt="Baseline step-time breakdown by phase: sample, gather, h2d, forward, backward, optim" loading="lazy"><figcaption>Baseline step-time breakdown by phase: sample, gather, h2d, forward, backward, optim</figcaption></figure>
+<p>Almost 80% of the step is spent moving data, not running the model. Gather takes 215 of the 360 ms, almost three times as long as forward and backward put together. I expected sampling to be the slow part, but it only takes 50 ms.</p>
+<p><strong>Tracing it:</strong> I recorded 5 steps with <code>torch.profiler</code> and saved a trace file to open in Perfetto.</p>
+<pre><code>with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
+             schedule=schedule(wait=1, warmup=2, active=5),
+             on_trace_ready=lambda p: p.export_chrome_trace('trace.json')) as prof:
+    for _ in range(8):
+        train_step(...)
+        prof.step()</code></pre>
+<p>Inside gather, 96% of the time is one op, <code>aten::index_select</code>, which copies 128 floats for every sampled node. Over the whole trace, the GPU was only busy 24% of the time<sup class="fr">3</sup>.<span class="sn"><sup>3</sup> nvidia-smi would have called this GPU busy. Its utilization counts any time a kernel is running in its sample window, so a stalled pipeline can still look healthy. Only a trace shows the gaps.</span> Note: sorting the profiler's summary table by CUDA time, forward and <code>aten::mm</code> end up at the top, because gather never runs on the GPU and doesn't show up there at all (I lost lots of time trying to debug this). Sort by CPU time or look at the timeline instead.</p>
+<figure><img src="trace-baseline.png" alt="Two training steps on the CPU and GPU timelines: the GPU is busy 24% of the time" loading="lazy"><figcaption>Two training steps on the CPU and GPU timelines: the GPU is busy 24% of the time</figcaption></figure>
+<h2>Fixing gather</h2>
+<p><strong>Loader workers:</strong> This is usually the first thought fix. <code>LinkNeighborLoader</code> is a regular PyTorch DataLoader, so it takes standard options:</p>
+<pre><code>loader = LinkNeighborLoader(
+    ...,
+    num_workers=2,
+    pin_memory=True,
+    persistent_workers=True,
+)</code></pre>
+<p>Workers don't make gather any cheaper, but they just do it in the background while the GPU works on the previous batch. How much they help depends on how many CPU cores you have to parallelize the load over. In my Colab setup, I only had 2, which I observed made training about 20% faster. <code>pin_memory</code> made the copy to the GPU much faster, but overall speed didn't change since the CPU was already bandwidth bound and had nothing left to give. <code>persistent_workers</code> only helped at the start of each epoch.</p>
+<figure><img src="loader-workers.webp" alt="Throughput with 0, 1 and 2 loader workers, with pin_memory and persistent_workers" loading="lazy"><figcaption>Throughput with 0, 1 and 2 loader workers, with pin_memory and persistent_workers</figcaption></figure>
+<p><strong>Stay on the GPU:</strong> Instead of bothering with the CPU and working around the communication bottleneck to the GPU, run the whole thing on the GPU. This works in this example since the features are ~120MB, which can fit on the T4. Thus, we copy to the GPU once and give the loader a graph without features and do the lookup on the GPU.</p>
+<p>The loader still does the sampling, but now it only hands back the node ids, which are much smaller when compared to the feature vectors.</p>
+<figure><img src="features-on-gpu.webp" alt="Step time with features on the CPU, on the GPU, and on the GPU with 2 workers" loading="lazy"><figcaption>Step time with features on the CPU, on the GPU, and on the GPU with 2 workers</figcaption></figure>
+<p>This helped significantly. A training step went from about 400ms to about 120ms, a 4x speedup without touching the model training dials. With sampling now the only real work left on the CPU, two workers can hide it almost completely. The GPU went from busy 24% of the time to 87%. We are now bottlenecked by the model, which is the place we want to be for exploring PyG optimizations.</p>
+<figure><img src="trace-before-after.png" alt="Before and after on the same time scale: 2 steps in 744 ms before, 4 steps in 317 ms after" loading="lazy"><figcaption>Before and after on the same time scale: 2 steps in 744 ms before, 4 steps in 317 ms after</figcaption></figure>
+<p>Note: this works for graphs that can fit in the GPU memory. For bigger graphs, you could only keep some sub-section of the graph on the GPU, meaning you would need some kind of caching tooling<sup class="fr">4</sup><span class="sn"><sup>4</sup> PaGraph (Lin et al., 2020) does exactly this: it caches the features of high-degree nodes on the GPU, since a few popular nodes appear in most sampled neighborhoods.</span> for only storing most used rows, and evicting the rest from the GPU.</p>
+<h2>Configuring an optimal sampler</h2>
+<p>Thus far, we have only messed with the loader options. The sampling arguments change how the model performs, so they can affect the accuracy as well. Let's work through each one, running a few ablations and compare against the baseline.</p>
+<h3>num_neighbors</h3>
+<p>GNNs sample their neighbors for each node step at each layer. Fewer neighbors means fewer feature vectors to gather, mapping pretty directly to the speed of the run.</p>
+<p>![Speed and Hits@50 for fanouts of [5, 5], [10, 5], [15, 10] and [25, 15]](fanout.webp)</p>
+<p>The surprise was <code>[10, 5]</code>, about 50% faster than the baseline and scored higher. Going bigger than <code>[15, 10]</code> just made things slower, and going all the way down to <code>[5, 5]</code> significantly hurt accuracy. There's obviously benefit in breaking some threshold on the number of neighbors that you poll from on the accuracy of the model.</p>
+<h3>Batch size</h3>
+<p>Bigger batches spread the fixed cost of each step (PyG overhead, launching kernels, the optimizer update) over more edges, so throughput goes up a lot, almost 5x from the smallest batch to the biggest.</p>
+<figure><img src="batch-size.webp" alt="Throughput and Hits@50 across batch sizes from 512 to 8192" loading="lazy"><figcaption>Throughput and Hits@50 across batch sizes from 512 to 8192</figcaption></figure>
+<p>But this is a direct tradeoff with accuracy. This is probably because I kept the number of epochs and learning rate fixed, so the biggest batch only got a handful of optimizer updates per epoch, compared to the smaller batches that got many more iterations to improve the model fit. A bigger batch offers speedups only if you also intended on training longer or raising the learning rate.</p>
+<h3>Negative sampling</h3>
+<p>Negative sampling has two modes: binary and triplet<sup class="fr">5</sup>.<span class="sn"><sup>5</sup> Yang et al., <i>Does Negative Sampling Matter? A Review with Insights into its Theory and Applications</i> (2024), argues that which negatives you show a model shapes what it learns as much as the positives do.</span> The former presents a negative as a brand new random pair, so two new nodes whose neighborhoods have to be sampled and gathered. The latter presents the real edge's source and only swaps the destination. As a result, the triplet mode is much faster.</p>
+<p>For accuracy, more binary negatives helped a little at the cost of some speed. Triplet was cheaper but scored worse throughout, maybe because the test negatives are fully random pairs, which is what binary sampling trains on.</p>
+<h3>Random vs. temporal splits</h3>
+<p>ogbl-collab is about predicting future collaborations, but <code>RandomLinkSplit</code> shuffles all the years together. So, the model can train on a 2019 paper and get tested on a 2010 one, and the neighborhoods it looks at include collaborations that have not happened yet. That makes the problem look easier than it is<sup class="fr">6</sup>.<span class="sn"><sup>6</sup> Temporal leakage is a common trap in link prediction, and it's why OGB's official split for this dataset is by year rather than random.</span> I compared the three setups:</p>
+<ul class="body"><li>random split: <code>RandomLinkSplit</code></li><li>year split: OGB's official split where one trains up to 2017, validates on 2018, tests on 2019</li><li>year split + time-aware sampling: a 2012 training edge is only predicted from neighbors that existed by 2012</li></ul>
+<p>PyG supports the third one directly. You just give every edge a timestamp, tell the loader when each training edge happens, and the sampler only follows edges from that time or earlier:</p>
+<pre><code>graph.edge_year = edge_year
+loader = LinkNeighborLoader(
+    graph,
+    edge_label_index=train_edges,
+    edge_label_time=train_years,
+    time_attr='edge_year',   # only sample edges up to that year
+    num_neighbors=[15, 10]
+)</code></pre>
+<figure><img src="splits.webp" alt="Speed and Hits@50 for the random split, the official year split, and year split with time-aware sampling" loading="lazy"><figcaption>Speed and Hits@50 for the random split, the official year split, and year split with time-aware sampling</figcaption></figure>
+<p>The random split scored highest and the year split significantly lower. Some of that gap is the leak, though the two are scored against different random pairs, so it isn't a perfectly clean comparison.</p>
+<p>Time-aware sampling was surprisingly bad. It was more than twice as slow. Different training edges have different cutoff years, so PyG can't share neighborhoods between them, and every edge gets its own copy, which means a lot more gathering. Additionally, its accuracy greatly dropped, partly because this is the most realistic setting and by extension the hardest.</p>
+<h2>Putting it all together</h2>
+<p>Plotted side by side, here's every trained run on the random split with speed vs. accuracy.</p>
+<figure><img src="speed-vs-accuracy.webp" alt="Speed against Hits@50 for every trained run on the random split" loading="lazy"><figcaption>Speed against Hits@50 for every trained run on the random split</figcaption></figure>
+<p>Some takeaways:</p>
+<ul class="body"><li>Fix the data path first: features on the GPU gave us a 4x speedup with no accuracy cost</li><li>Number of neighbors sampled is the best sampling setting. <code>[10, 5]</code> gave us a faster and no less accurate model</li><li>Batch size and negatives are tradeoffs: they both increase the speed at the cost of accuracy or vice versa</li></ul>
+<p>With the caveats here that:</p>
+<ul class="body"><li>Accuracies reported here are from early in the training, so a lot of the models probably have not had enough time to fairly represent the performance of their respective training paradigm</li><li>The hardware you run on affects your profiling work as well; on 2 CPU cores it is still CPU starved, and adding more cores would allow for more workers to hide more of the gather</li></ul>
+<p>In conclusion, using just PyG's default loader setup on one GPU, the model turned out to be the cheap part. Most of each step went to the CPU copying feature vectors while the GPU idled. Finding that only takes a couple steps: breaking down the parts of the training step, timing it properly, splitting the loader into sampling and gathering, and looking at the timeline instead of the summary table.</p>
+<p class="end"><a href="https://colab.research.google.com/drive/1Us0YXXjtsRQ2LTQDuiYHeVQDFPicmeFe?usp=sharing">Notebook</a></p></main></div></body></html>
