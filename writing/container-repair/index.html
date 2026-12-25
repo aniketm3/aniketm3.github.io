@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agents should be able to fix their own environment · Aniket Mahajan</title><meta name="description" content="When the environment itself is broken, can a model fix it? Iterative repair with build logs fixed 86% of corrupted containers, against 43% single-shot.">
+<meta property="og:title" content="Agents should be able to fix their own environment"><meta property="og:description" content="When the environment itself is broken, can a model fix it? Iterative repair with build logs fixed 86% of corrupted containers, against 43% single-shot."><meta property="og:image" content="https://aniketm3.github.io/og.png">
+<link rel="icon" href="/favicon.png" type="image/png"><style>@font-face{font-family:Cas;src:url(/fonts/libre-caslon-text-latin-400-normal.woff2)format("woff2");font-display:swap}
+@font-face{font-family:Cas;src:url(/fonts/libre-caslon-text-latin-400-italic.woff2)format("woff2");font-style:italic;font-display:swap}
+*{box-sizing:border-box}html,body{margin:0}p{margin:0 0 1em}ul,ol{margin:0 0 1em}
+:root{--bg:#fff;--ink:#000;--link:#0000d0;--visited:#551a8b;--rule:#e6e6e6;--muted:#6f6f6f}
+@media(prefers-color-scheme:dark){:root{--bg:#0d0d0d;--ink:#ededed;--link:#8ab4ff;--visited:#c4a3ff;--rule:#262626;--muted:#8a8a8a}}
+body{background:var(--bg);color:var(--ink);font-family:Cas,Georgia,serif}a{color:var(--link)}a:visited{color:var(--visited)}
+.v{display:grid;grid-template-columns:1fr 2fr;font-size:clamp(15px,2.2vh,19px);line-height:1.45}
+.a{padding:4vh 36px}
+sup.fr{font-size:.65em;line-height:0;margin-left:1px}
+.sn{float:left;clear:left;width:calc(33.33vw - 96px);margin-left:calc(-33.33vw + 36px);margin-top:.15em;font-size:.78em;line-height:1.4;color:var(--muted)}.sn sup{font-size:.8em}
+.c{padding:16vh 8vw 18vh 0}.c>*{max-width:28em}.c>table{max-width:34em}td.n,th.n{white-space:nowrap}
+h1{font-weight:400;font-size:1.1em;line-height:1.3;margin:0 0 .3em}.meta{color:var(--muted);margin:0 0 2.4em}
+h2,h3{font-weight:400;font-size:1.08em;margin:2.2em 0 .5em}
+.end{margin-top:3em}ul.c2{padding-left:1.1em}ul.c2 li{margin:0 0 .5em}
+figure{margin:1.8em 0;max-width:34em!important}figure img{width:100%;height:auto;display:block}figcaption{font-size:.85em;color:var(--muted);margin-top:.5em}
+code{font-family:ui-monospace,Menlo,monospace;font-size:.78em}
+table{border-collapse:collapse;width:100%;margin:.4em 0 1.6em;font-size:.82em;font-variant-numeric:tabular-nums}
+th{font-weight:400;color:var(--muted);text-align:left;border-bottom:1px solid var(--ink);padding:.3em .8em .3em 0}
+td{border-bottom:1px solid var(--rule);padding:.3em .8em .3em 0;vertical-align:top}td.n,th.n{text-align:right}
+@media(max-width:900px){.sn{float:none;display:block;width:auto;margin:.4em 0 .8em;padding-left:.8em;border-left:2px solid var(--rule)}}
+@media(max-width:760px){.v{display:block;font-size:16px}.a{padding:20px}.c{padding:32px 20px 80px}}</style></head><body><div class="v"><div class="a"><a href="/">← Back</a></div><main class="c">
+<h1>Agents should be able to fix their own environment</h1><p class="meta">With Andrew Shi · December 2025</p><p>Coding agents are usually judged on whether they write the right patch. Benchmarks like SWE-bench<sup class="fr">1</sup><span class="sn"><sup>1</sup> SWE-bench (Jimenez et al., 2023) quietly assumes the hard part is the patch. Anyone who has tried to revive an old repo knows the environment is often the harder problem.</span> hand the model a working environment and ask it to fix the code. In practice, a lot of what breaks is the environment itself: a Dockerfile that no longer builds, a dependency that won't install, a setup script that activates the wrong thing. When that happens, no code runs at all.</p>
+<p>We wanted to know whether a model can fix that kind of failure on its own, using only inference-time techniques. No fine-tuning, just more attempts and better feedback.</p>
+<h2>Breaking things on purpose</h2>
+<p>We started from working SWE-bench Lite environments and broke them, using 18 different strategies<sup class="fr">2</sup>.<span class="sn"><sup>2</sup> Synthetic breakage is a real limitation. Real environments usually break through drift, like a dependency shipping a new version, rather than a typo. A benchmark built from real CI failures would be more honest, and harder.</span> Some were simple and programmatic: pinning a package to a version that doesn't exist, pointing the base image at nothing, commenting out an install step. Others were written by an LLM to be harder to spot, like switching the base image to the wrong CPU architecture or reordering build steps so a file is used before it's copied. They covered both places a container can fail: while it builds, and when it starts running.</p>
+<p>We then tested 14 corrupted environments: ten with a single problem and four with several stacked together.</p>
+<h2>Three ways to try</h2>
+<p>The model only ever sees the broken script. With a single shot, it proposes one fix. With repeated sampling, it gets several independent tries. With iterative repair, we actually build and run the container after each attempt and hand the build and run logs back to the model, keeping the last three attempts in view<sup class="fr">3</sup>.<span class="sn"><sup>3</sup> Three was a context-budget choice, not a tuned one. Whether a longer memory of failed attempts helps, or just anchors the model on its own mistakes, is an open question I'd want to test.</span></p>
+<h2>What worked</h2>
+<p>Feedback mattered most<sup class="fr">4</sup>.<span class="sn"><sup>4</sup> The same lever as Reflexion (Shinn et al., 2023) and the SWE-agent line of work: the environment is a better critic than the model.</span> Iterative repair with Docker logs fixed 86% of the corrupted environments, against 43% for a single shot. Simple corruptions were often fixable without running anything; the harder and stacked ones mostly needed the logs. Repeated sampling helped, but less.</p>
+<p>Some cases stayed broken even with full logs: missing low-level system packages, architecture-specific base images, and problems buried deep in the build. Those probably need real tools in the loop, like package managers or documentation lookup, rather than just more attempts.</p>
+<h2>What this suggests</h2>
+<p>The useful signal wasn't a cleverer prompt but contact with reality: the model got better when it could run its fix and read what broke. That points at how agents should be trained, not just prompted. Build and run logs are a cheap, honest reward, and an agent that learns from them could keep improving on infrastructure it has never seen. That's the direction I find most interesting.</p><p class="end"><a href="/papers/cs329a-environment-repair.pdf">Full paper (PDF)</a></p></main></div></body></html>

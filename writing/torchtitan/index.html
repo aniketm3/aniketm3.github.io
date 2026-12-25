@@ -1,0 +1,184 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Where training throughput goes · Aniket Mahajan</title><meta name="description" content="Profiling Qwen3 training in torchtitan on H100 and H200 GPUs: removing one per-step sync in logging raised throughput 38%.">
+<meta property="og:title" content="Where training throughput goes"><meta property="og:description" content="Profiling Qwen3 training in torchtitan on H100 and H200 GPUs: removing one per-step sync in logging raised throughput 38%."><meta property="og:image" content="https://aniketm3.github.io/og.png">
+<link rel="icon" href="/favicon.png" type="image/png"><style>@font-face{font-family:Cas;src:url(/fonts/libre-caslon-text-latin-400-normal.woff2)format("woff2");font-display:swap}
+@font-face{font-family:Cas;src:url(/fonts/libre-caslon-text-latin-400-italic.woff2)format("woff2");font-style:italic;font-display:swap}
+*{box-sizing:border-box}html,body{margin:0}p{margin:0 0 1em}ul,ol{margin:0 0 1em}
+:root{--bg:#fff;--ink:#000;--link:#0000d0;--visited:#551a8b;--rule:#e6e6e6;--muted:#6f6f6f}
+@media(prefers-color-scheme:dark){:root{--bg:#0d0d0d;--ink:#ededed;--link:#8ab4ff;--visited:#c4a3ff;--rule:#262626;--muted:#8a8a8a}}
+body{background:var(--bg);color:var(--ink);font-family:Cas,Georgia,serif}a{color:var(--link)}a:visited{color:var(--visited)}
+.v{display:grid;grid-template-columns:1fr 2fr;font-size:clamp(15px,2.2vh,19px);line-height:1.45}
+.a{padding:4vh 36px}
+sup.fr{font-size:.65em;line-height:0;margin-left:1px}
+.sn{float:left;clear:left;width:calc(33.33vw - 96px);margin-left:calc(-33.33vw + 36px);margin-top:.15em;font-size:.78em;line-height:1.4;color:var(--muted)}.sn sup{font-size:.8em}
+.c{padding:16vh 8vw 18vh 0}.c>*{max-width:28em}.c>table{max-width:34em}td.n,th.n{white-space:nowrap}
+h1{font-weight:400;font-size:1.1em;line-height:1.3;margin:0 0 .3em}.meta{color:var(--muted);margin:0 0 2.4em}
+h2,h3{font-weight:400;font-size:1.08em;margin:2.2em 0 .5em}
+.end{margin-top:3em}ul.c2{padding-left:1.1em}ul.c2 li{margin:0 0 .5em}
+figure{margin:1.8em 0;max-width:34em!important}figure img{width:100%;height:auto;display:block}figcaption{font-size:.85em;color:var(--muted);margin-top:.5em}
+code{font-family:ui-monospace,Menlo,monospace;font-size:.78em}
+table{border-collapse:collapse;width:100%;margin:.4em 0 1.6em;font-size:.82em;font-variant-numeric:tabular-nums}
+th{font-weight:400;color:var(--muted);text-align:left;border-bottom:1px solid var(--ink);padding:.3em .8em .3em 0}
+td{border-bottom:1px solid var(--rule);padding:.3em .8em .3em 0;vertical-align:top}td.n,th.n{text-align:right}
+@media(max-width:900px){.sn{float:none;display:block;width:auto;margin:.4em 0 .8em;padding-left:.8em;border-left:2px solid var(--rule)}}
+@media(max-width:760px){.v{display:block;font-size:16px}.a{padding:20px}.c{padding:32px 20px 80px}}</style></head><body><div class="v"><div class="a"><a href="/">← Back</a></div><main class="c">
+<h1>Where training throughput goes</h1><p class="meta">October 2026</p><p>The biggest speedup in this study came from a logging setting. Training Qwen3-1.7B on one H100, logging every step called <code>.item()</code><sup class="fr">1</sup><span class="sn"><sup>1</sup> Same reason every honest GPU benchmark calls torch.cuda.synchronize(): CUDA calls return before the work is done. Anything that reads a GPU value back, like logging a loss, quietly turns that asynchrony into a stall.</span>, which makes the CPU wait for the GPU on every step. Logging every 10 steps instead raised throughput 38%, from 30,577 to 42,346 tokens per second, and took the GPU from busy 71 to 81% of the time to 98.8%. No kernel-level change came close.</p>
+<p>That's the pattern I keep running into: the expensive problems are often in the plumbing around the model, and you only find them by measuring. Below is the full study, from estimating the ceiling<sup class="fr">2</sup><span class="sn"><sup>2</sup> MFU, as defined in the PaLM paper (Chowdhery et al., 2022), depends on what you count. Counting the full 4096 × 4096 attention matrix, as is conventional, overstates useful work, since causal attention only needs half of it. The convention can move MFU by several points with the GPU doing nothing different.</span> to scaling across four H200s<sup class="fr">3</sup>.<span class="sn"><sup>3</sup> Scaling inside one node is the easy case, because NVLink makes FSDP's traffic cheap. The interesting regime is across nodes, which is exactly why HSDP exists: shard within the fast node, replicate across the slow network.</span></p><h2>The setup</h2><p>Reproducing the small-scale half of Aleph Alpha's <a href="https://aleph-alpha.com/en/blog/scaling-pre-training-in-practice-a-hierarchical-approach/">hierarchical sweep</a>: estimate the ceiling, sweep activation checkpointing × batch size, then profile to find what's left. Phases 0 to 2 on one H100, then Phase 3 on four H200s.</p>
+  
+  <h2>What "good" looks like</h2>
+  <p>Before running anything: count the FLOPs, divide by the GPU's peak, and get the ceiling.</p>
+  <table>
+    <thead><tr><th>Part</th><th class="n">Params</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td>Attention q/k/v/o, per layer</td><td class="n">12.6 M</td><td>16 query heads, 8 KV heads (GQA), head dim 128</td></tr>
+      <tr><td>MLP gate/up/down, per layer</td><td class="n">37.7 M</td><td>SwiGLU, hidden 6144</td></tr>
+      <tr><td>28 layers</td><td class="n">1.409 B</td><td></td></tr>
+      <tr><td>Embedding = LM head</td><td class="n">0.311 B</td><td>one tied matrix, 151,936 × 2048</td></tr>
+      <tr><td>Total</td><td class="n">1.72 B</td><td>torchtitan reports 1,720,574,976</td></tr>
+    </tbody>
+  </table>
+  
+  <table>
+    <thead><tr><th>MFU</th><th class="n">Tokens/s</th><th class="n">Step time, LBS 8</th></tr></thead>
+    <tbody>
+      <tr><td>100% (impossible)</td><td class="n">75,259</td><td class="n">435 ms</td></tr>
+      <tr><td>50%</td><td class="n">37,630</td><td class="n">871 ms</td></tr>
+      <tr><td>40%</td><td class="n">30,104</td><td class="n">1,089 ms</td></tr>
+    </tbody>
+  </table>
+  <p>Peak = 989 TFLOPS dense BF16. Memory: fp32 weights (4 B) + fp32 grads (4 B) + Adam's two moments (8 B) = 16 B/param = 25.6 GiB before a single activation.</p>
+
+  
+  <h2>The sweep: checkpointing × batch size</h2>
+  <p>For each AC mode, raise the local batch size (LBS) until out of memory. 40 steps per run, mean of steps 11–40.</p>
+  
+  <table>
+    <thead><tr><th>AC mode</th><th class="n">Max LBS (OOM at)</th><th class="n">Best tok/s</th><th class="n">MFU</th><th class="n">Memory</th><th class="n">Memory per sequence</th></tr></thead>
+    <tbody>
+      <tr><td>none</td><td class="n">4 (6)</td><td class="n">28,934</td><td class="n">38.4%</td><td class="n">80%</td><td class="n">8.3 GiB</td></tr>
+      <tr><td>selective</td><td class="n">8 (10)</td><td class="n">31,151</td><td class="n">41.4%</td><td class="n">91%</td><td class="n">5.0 GiB</td></tr>
+      <tr><td>full</td><td class="n">48 (64)</td><td class="n">30,569 <span>@24</span></td><td class="n">40.6%</td><td class="n">64%</td><td class="n">0.85 GiB</td></tr>
+    </tbody>
+  </table>
+  
+    <h3>What it showed</h3>
+    <p>Memory is predictable. Every mode has the same ~31 GiB fixed cost (25.6 GiB of weights and optimizer state, plus ~5 GiB of CUDA context and workspaces), leaving ~48 GiB for activations. Max LBS ≈ 48 GiB ÷ memory per sequence: 5.8, 9.6 and 56, against 4, 8 and 48 measured.</p>
+    <p>Bigger batches are faster, until the GPU is saturated. 18–19k tok/s at LBS 1 rises to 29–31k. Full-AC flattens past LBS 16 and doesn't improve as it fills memory.</p>
+    <p>Full-AC looked only ~10% slower than none at the same LBS, although it redoes 29% more matmul work. That puzzle sent us to the profiler.</p>
+  
+
+  
+  <h2>Diagnosis: what the knobs don't show</h2>
+  <p>Ablations change one thing from selective LBS 8. Profiles capture two steps of the best, worst, and full-AC configs.</p>
+  <table>
+    <thead><tr><th>Change</th><th class="n">Tok/s</th><th class="n">vs base</th><th class="n">Memory</th><th>Reading</th></tr></thead>
+    <tbody>
+      <tr><td>none (3 repeats)</td><td class="n">31.9k–33.8k</td><td class="n">±3%</td><td class="n">91%</td><td>Run-to-run noise. Under 5% is not a difference.</td></tr>
+      <tr><td>compile off</td><td class="n">24.6k–25.0k</td><td class="n">−24%</td><td class="n">98%</td><td>Fused loss/SwiGLU/RoPE kernels matter. Eager also stores more intermediates.</td></tr>
+      <tr><td>LBS 9</td><td class="n">31.1k</td><td class="n">−5%</td><td class="n">97%</td><td>Slower with more tokens per step. No allocator retries logged.</td></tr>
+      <tr><td>full-AC</td><td class="n">28.7k</td><td class="n">−12%</td><td class="n">46%</td><td>Recompute cost, still diluted by idle time.</td></tr>
+      <tr><td>data-wait share</td><td class="n" colspan="2">1–4% of step</td><td class="n"></td><td>Dataloader <code>next()</code> is not the bottleneck.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>The trace: one step, before and after</h3>
+  
+  
+    Root cause: a sync on every step
+    <p>Logging calls <code>loss.item()</code> and <code>grad_norm.item()</code> (<code>torchtitan/trainer.py</code> ~450–462). To return a Python number, the CPU must wait for the GPU to finish all queued work: a 684 ms <code>cudaStreamSynchronize</code> in the trace. The GPU's queue is then empty. It sits idle while the CPU stages the next batch (<code>aten::view</code> 56 ms, host-to-device copy 43 ms, <code>aten::reshape</code> 42 ms), roughly 150 ms per step. With <code>log_freq=1</code> this happened every step.</p>
+  
+  
+    Fix: log every 10 steps (Phase 2b, same machine)
+    <p>Nine of ten steps now return at <code>trainer.py</code> ~410 before any <code>.item()</code>, so the CPU runs ahead and stages batch N+1 while the GPU computes step N. Result: 30,577 → 42,346 tok/s (+38%), step 1.07 s → 0.77 s, GPU busy 98.8%. With idle time gone, full-AC is −15% at LBS 8 and −12% at LBS 24: selective wins, outside noise.</p>
+  
+
+  <h3>Where the GPU's time goes now (735 ms of kernels)</h3>
+  
+  <p>Why small batches are inefficient (the "worst" trace, LBS 1): the optimizer costs 23.5 ms per step whatever the batch size. At LBS 1 that's 15% of GPU time; at LBS 8, 3%. Matmuls are only 38% of kernel time at LBS 1. With few tokens per step, fixed per-step costs dominate.</p>
+
+  
+  <h2>Many GPUs: who holds what, and what moves</h2>
+  <p>One GPU only had to be kept busy. With several, each step also has to move data between GPUs, and the question becomes whether that movement hides behind compute or makes the GPUs wait. 8-GPU machines were sold out, so this ran on one 4× H200 node. All four GPUs share NVLink, about 450 GB/s each way.</p>
+
+  <table>
+    <thead><tr><th>Strategy</th><th>Each GPU holds</th><th>What moves each step</th><th>Used here</th></tr></thead>
+    <tbody>
+      <tr><td>DDP (data parallel)</td><td>Full copy of weights, grads, optimizer</td><td>Gradients averaged once (all-reduce), overlapped with backward</td><td>1.7B</td></tr>
+      <tr><td>FSDP (sharded data parallel)</td><td>1/N of weights, grads, optimizer</td><td>Weights gathered layer by layer (all-gather) in forward and backward; grads reduce-scattered</td><td>1.7B and 30B</td></tr>
+      <tr><td>HSDP</td><td>1/k of everything, within groups of k</td><td>FSDP inside a group, all-reduce across groups. Built for shard-in-node, replicate-across-nodes.</td><td>1.7B (2×2)</td></tr>
+      <tr><td>EP (expert parallel)</td><td>Whole experts: 32 of 128 each</td><td>Tokens, not weights: each token is sent to its experts' GPU and back (all-to-all)</td><td>30B</td></tr>
+      <tr><td>TP / PP</td><td>Slices of each matmul / a range of layers</td><td>Activations every layer / between stages</td><td>Not used. The blog didn't either; they matter when a layer or the model's depth doesn't fit, usually at multi-node scale.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Part A: Qwen3-1.7B on 1 vs 4 GPUs</h3>
+  <p>Same per-GPU setup as the best single-GPU run (selective, LBS 8, log every 10). A 1-GPU run on the same node is the baseline. Scaling efficiency = tok/s/GPU on 4 GPUs ÷ tok/s on 1.</p>
+  <table>
+    <thead><tr><th>Prediction</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>DDP and FSDP both ≥ 97% scaling efficiency</td><td>Either moves ~10 GB per step: 23 ms at NVLink speed vs ~740 ms of compute, and on a separate stream that overlaps compute.</td></tr>
+      <tr><td>FSDP ≈ DDP in speed, much less memory</td><td>FSDP spreads the 25.6 GiB of weights, grads and Adam state 4 ways (6.4 GiB each).</td></tr>
+      <tr><td>HSDP ≈ FSDP</td><td>Within one machine every link is fast, so there's no slow tier for HSDP to avoid.</td></tr>
+      <tr><td>H200 baseline above the H100's 42.3k</td><td>Same compute peak, but ~1.4× the memory bandwidth, which speeds up the memory-bound 40% (norms, elementwise ops). Compare within this node only.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Part A results</h3>
+  <table>
+    <thead><tr><th>Run (selective, LBS 8 unless noted)</th><th class="n">Tok/s/GPU</th><th class="n">MFU</th><th class="n">Memory</th><th class="n">vs 1 GPU</th></tr></thead>
+    <tbody>
+      <tr><td>1 GPU</td><td class="n">43,579</td><td class="n">57.9%</td><td class="n">51.5%</td><td class="n">100%</td></tr>
+      <tr><td>DDP = 4</td><td class="n">40,953</td><td class="n">54.4%</td><td class="n">51.5%</td><td class="n">94%</td></tr>
+      <tr><td>FSDP = 4</td><td class="n">41,296</td><td class="n">54.9%</td><td class="n">37.6%</td><td class="n">95%</td></tr>
+      <tr><td>HSDP 2×2</td><td class="n">41,869</td><td class="n">55.6%</td><td class="n">42.6%</td><td class="n">96%</td></tr>
+      <tr><td>FSDP = 4, LBS 12</td><td class="n">42,583</td><td class="n">56.6%</td><td class="n">52.4%</td><td class="n">98%</td></tr>
+      <tr><td>FSDP = 4, LBS 16</td><td class="n">41,934</td><td class="n">55.7%</td><td class="n">67.1%</td><td class="n">96%</td></tr>
+      <tr><td>FSDP = 4, no AC</td><td class="n">42,683</td><td class="n">56.7%</td><td class="n">54.0%</td><td class="n">98%</td></tr>
+    </tbody>
+  </table>
+  <table>
+    <thead><tr><th>Prediction</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>≥ 97% scaling efficiency</td><td>Close, not quite. 94–96% at the same batch. Spending FSDP's freed memory (LBS 12, or no AC) gets back to 98%.</td></tr>
+      <tr><td>FSDP ≈ DDP in speed, much less memory</td><td>Held. Speeds within 1%. Memory 37.6% vs 51.5%: predicted 51.5% − ¾ × 25.6 GiB = 37.8%.</td></tr>
+      <tr><td>HSDP ≈ FSDP</td><td>Held. DDP, FSDP and HSDP span ~2%, inside the ±3% noise. These runs can't rank them.</td></tr>
+      <tr><td>H200 above H100</td><td>Held, barely. 43.6k vs 42.3k (+3%).</td></tr>
+    </tbody>
+  </table>
+  
+    What the traces show (rank 0, step 19)
+    <p>FSDP: the compute stream is 99.5% busy over a 747 ms step. Meanwhile, on separate streams, <code>ncclDevKernel_AllGather</code> (~100 ms per step) and <code>ReduceScatter</code> (~125 ms per step) run alongside it. That's ~30% of the step spent communicating, almost all of it hidden. DDP shows the same picture with one kernel, <code>AllReduce</code>, at ~200 ms per step. The kernel names end in <code>f32</code>: gradients are averaged in fp32, so twice the bytes of bf16. The 2–6% that is lost is mostly compute and communication sharing the GPU, not idle time.</p>
+  
+
+  <h3>Part B: Qwen3-30B-A3B, a mixture of experts</h3>
+  <p>30.5 B parameters, but each token only uses 3.0 B: 8 of 128 experts per layer, plus attention. 29 B of the parameters are experts. Compute scales with the 3 B active; memory and FSDP traffic scale with all 30.5 B. Under FSDP=4, each GPU holds 113.7 GiB of the 139.8 GiB just for weights, grads and optimizer, so only full AC at a small batch fits.</p>
+  
+  <table>
+    <thead><tr><th>Prediction</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>At LBS 1 the MoE is communication-bound; tok/s/GPU climbs steeply from LBS 1 to 4</td><td>FSDP gathers all 30.5 B params every step whatever the batch size, but compute grows with the batch. At LBS 1: 0.41 s of transfers vs 0.29 s of compute.</td></tr>
+      <tr><td>EP=4 beats FSDP-only at the same batch</td><td>Expert weights stay put; only tokens travel. ~4× less data at LBS 2.</td></tr>
+      <tr><td>MoE MFU well below dense (20–35%)</td><td>Small per-expert matmuls (each expert sees about 256 × LBS tokens), plus routing and token-shuffling work that does no FLOPs.</td></tr>
+      <tr><td>EP traces show waiting inside all-to-all</td><td>If the router sends more tokens to one GPU's experts, the others wait for it: load imbalance, a classic MoE problem.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Part B results (stopped after two runs to save cost)</h3>
+  <table>
+    <thead><tr><th>FSDP = 4, full AC</th><th class="n">Tok/s/GPU</th><th class="n">MFU</th><th class="n">Memory</th></tr></thead>
+    <tbody>
+      <tr><td>LBS 1</td><td class="n">4,575</td><td class="n">12.9%</td><td class="n">88.3%</td></tr>
+      <tr><td>LBS 2</td><td class="n">6,863</td><td class="n">19.4%</td><td class="n">89.9%</td></tr>
+    </tbody>
+  </table>
+  <p>The first prediction held: doubling the batch gave +50%, far outside noise. Dense gained a few percent from the same change. The MoE does the same FSDP traffic whatever the batch size, so more tokens per step amortize it. MFU (12.9–19.4%) is a third of dense, below even the 20–35% predicted. The other predictions (EP vs FSDP, all-to-all waiting) are untested. EP and its comparison run need CUDA graphs off (<code>_nograph</code>): the all-to-all dispatcher syncs with the CPU, and torchtitan's graph check rejects that.</p>
+
+  <h3>What to look for in the multi-GPU traces</h3>
+  <ol>
+    <li>A second busy GPU stream full of <code>ncclDevKernel_AllGather</code>, <code>ReduceScatter</code>, <code>AllReduce</code>, or <code>SendRecv</code> (all-to-all) kernels.</li>
+    <li>Overlapped communication: NCCL kernels run while the compute stream is also busy. That's free.</li>
+    <li>Exposed communication: the compute stream is empty while an NCCL kernel runs. That time is lost; expect it in the MoE LBS 1 trace.</li>
+    <li>FSDP prefetch: the all-gather for layer N+1 starts while layer N computes.</li>
+  </ol>
+  
+<h2>What's next</h2><p>Next I'm comparing expert parallelism with FSDP for the 30B mixture-of-experts model, where moving parameters and tokens between GPUs, not compute, looks like the limit.</p><p class="end"><a href="https://github.com/aniketm3/torchtitan/tree/aleph-alpha-scaling/torchtitan_recipes/aleph_alpha_scaling">Code and run log</a></p></main></div></body></html>
