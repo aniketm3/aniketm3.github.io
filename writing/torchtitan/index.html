@@ -10,23 +10,53 @@ body{background:var(--bg);color:var(--ink);font-family:Cas,Georgia,serif}a{color
 .v{display:grid;grid-template-columns:1fr 2fr;font-size:clamp(15px,2.2vh,19px);line-height:1.45}
 .a{padding:4vh 36px}
 sup.fr{font-size:.65em;line-height:0;margin-left:1px}
-.sn{float:left;clear:left;width:calc(33.33vw - 96px);margin-left:calc(-33.33vw + 36px);margin-top:.15em;font-size:.78em;line-height:1.4;color:var(--muted)}.sn sup{font-size:.8em}
+.sn{float:left;clear:left;width:calc(33.33vw - 96px);margin-left:calc(-33.33vw + 36px);margin-top:.15em;font-size:.78em;line-height:1.4;color:var(--muted)}.sn sup{font-size:.8em}.ld{position:absolute;pointer-events:none;overflow:visible;z-index:2;transition:opacity .7s ease}.ld path{fill:none;stroke:var(--muted);stroke-width:1;opacity:.7}.js .sn{opacity:0;transform:translateX(6px);transition:opacity .6s ease,transform .6s ease}.js .sn.in{opacity:1;transform:none}@media(prefers-reduced-motion:reduce){.js .sn{opacity:1;transform:none;transition:none}}
 .c{padding:16vh 8vw 18vh 0}.c>*{max-width:28em}.c>table{max-width:34em}td.n,th.n{white-space:nowrap}
 h1{font-weight:400;font-size:1.1em;line-height:1.3;margin:0 0 .3em}.meta{color:var(--muted);margin:0 0 2.4em}
 h2,h3{font-weight:400;font-size:1.08em;margin:2.2em 0 .5em}
 .end{margin-top:3em}ul.c2{padding-left:1.1em}ul.c2 li{margin:0 0 .5em}
 figure{margin:1.8em 0;max-width:34em!important}figure img{width:100%;height:auto;display:block}figcaption{font-size:.85em;color:var(--muted);margin-top:.5em}
+@keyframes up{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}main.c{animation:up .6s cubic-bezier(.2,.6,.2,1) both}a{text-decoration:none;background:linear-gradient(currentColor,currentColor) 0 100%/0 1px no-repeat;transition:background-size .35s ease}a:hover,a:focus-visible{background-size:100% 1px}.c p a,.c li a,.end a{background-size:100% 1px;background-image:linear-gradient(color-mix(in srgb,currentColor 30%,transparent),color-mix(in srgb,currentColor 30%,transparent))}.c p a:hover,.c li a:hover,.end a:hover{background-image:linear-gradient(currentColor,currentColor)}@view-transition{navigation:auto}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.c .b p,.c li,.a .l,main.c{opacity:1!important;transform:none!important}}
 code{font-family:ui-monospace,Menlo,monospace;font-size:.78em}
 table{border-collapse:collapse;width:100%;margin:.4em 0 1.6em;font-size:.82em;font-variant-numeric:tabular-nums}
 th{font-weight:400;color:var(--muted);text-align:left;border-bottom:1px solid var(--ink);padding:.3em .8em .3em 0}
 td{border-bottom:1px solid var(--rule);padding:.3em .8em .3em 0;vertical-align:top}td.n,th.n{text-align:right}
 @media(max-width:900px){.sn{float:none;display:block;width:auto;margin:.4em 0 .8em;padding-left:.8em;border-left:2px solid var(--rule)}}
-@media(max-width:760px){.v{display:block;font-size:16px}.a{padding:20px}.c{padding:32px 20px 80px}}</style></head><body><div class="v"><div class="a"><a href="/">← Back</a></div><main class="c">
+@media(max-width:760px){.v{display:block;font-size:16px}.a{padding:20px}.c{padding:32px 20px 80px}}</style><script>document.documentElement.classList.add("js");
+addEventListener("DOMContentLoaded",()=>{
+const ns=[...document.querySelectorAll(".sn")],rs=[...document.querySelectorAll("sup.fr")];
+const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+if(!("IntersectionObserver" in window)||still){ns.forEach(n=>n.classList.add("in"));return}
+let v=0,ly=scrollY,lt=performance.now();
+addEventListener("scroll",()=>{const t=performance.now(),dt=Math.max(1,t-lt),iv=Math.abs(scrollY-ly)/dt;v=v*.6+iv*.4;ly=scrollY;lt=t},{passive:true});
+setInterval(()=>{if(performance.now()-lt>120)v*=.5},100);
+const NS="http://www.w3.org/2000/svg";
+function show(n,d){n.style.transitionDuration=d+"s";n.classList.add("in")}
+function leader(n,r){
+  const k=Math.max(.12,Math.min(1,1-v/2.2));
+  if(innerWidth<=900||!r||k<.2){show(n,Math.max(.12,.6*k));return}
+  const a=r.getBoundingClientRect(),b=n.getBoundingClientRect(),sx=scrollX,sy=scrollY;
+  const x1=a.left+sx-2,y1=a.top+sy+a.height*.55,x2=b.right+sx+10,y2=b.top+sy+9;
+  const svg=document.createElementNS(NS,"svg");svg.setAttribute("class","ld");
+  const minx=Math.min(x1,x2)-4,miny=Math.min(y1,y2)-4,w=Math.abs(x1-x2)+8,h=Math.abs(y1-y2)+8;
+  Object.assign(svg.style,{left:minx+"px",top:miny+"px",width:w+"px",height:h+"px"});
+  svg.setAttribute("viewBox",`0 0 ${w} ${h}`);
+  const mx=x2+(x1-x2)*.35,path=document.createElementNS(NS,"path");
+  path.setAttribute("d",`M${x1-minx} ${y1-miny} H${mx-minx} L${x2-minx+14} ${y2-miny} H${x2-minx}`);
+  svg.appendChild(path);document.body.appendChild(svg);
+  const L=path.getTotalLength();path.style.strokeDasharray=L;path.style.strokeDashoffset=L;
+  path.getBoundingClientRect();path.style.transition=`stroke-dashoffset ${.55*k}s cubic-bezier(.4,0,.2,1)`;path.style.strokeDashoffset=0;
+  setTimeout(()=>show(n,.6*k),380*k);
+  setTimeout(()=>{svg.style.opacity=0},1100*k+200);setTimeout(()=>svg.remove(),1900);
+}
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){leader(e.target,rs[ns.indexOf(e.target)]);io.unobserve(e.target)}}),{rootMargin:"0px 0px -15% 0px"});
+ns.forEach(n=>io.observe(n));
+});</script></head><body><div class="v"><div class="a"><a href="/">← Back</a></div><main class="c">
 <h1>Where training throughput goes</h1><p class="meta">October 2026</p><p>The biggest speedup in this study came from a logging setting. Training Qwen3-1.7B on one H100, logging every step called <code>.item()</code><sup class="fr">1</sup><span class="sn"><sup>1</sup> Same reason every honest GPU benchmark calls torch.cuda.synchronize(): CUDA calls return before the work is done. Anything that reads a GPU value back, like logging a loss, quietly turns that asynchrony into a stall.</span>, which makes the CPU wait for the GPU on every step. Logging every 10 steps instead raised throughput 38%, from 30,577 to 42,346 tokens per second, and took the GPU from busy 71 to 81% of the time to 98.8%. No kernel-level change came close.</p>
 <p>That's the pattern I keep running into: the expensive problems are often in the plumbing around the model, and you only find them by measuring. Below is the full study, from estimating the ceiling<sup class="fr">2</sup><span class="sn"><sup>2</sup> MFU, as defined in the PaLM paper (Chowdhery et al., 2022), depends on what you count. Counting the full 4096 × 4096 attention matrix, as is conventional, overstates useful work, since causal attention only needs half of it. The convention can move MFU by several points with the GPU doing nothing different.</span> to scaling across four H200s<sup class="fr">3</sup>.<span class="sn"><sup>3</sup> Scaling inside one node is the easy case, because NVLink makes FSDP's traffic cheap. The interesting regime is across nodes, which is exactly why HSDP exists: shard within the fast node, replicate across the slow network.</span></p><h2>The setup</h2><p>Reproducing the small-scale half of Aleph Alpha's <a href="https://aleph-alpha.com/en/blog/scaling-pre-training-in-practice-a-hierarchical-approach/">hierarchical sweep</a>: estimate the ceiling, sweep activation checkpointing × batch size, then profile to find what's left. Phases 0 to 2 on one H100, then Phase 3 on four H200s.</p>
   
   <h2>What "good" looks like</h2>
-  <p>Before running anything: count the FLOPs, divide by the GPU's peak, and get the ceiling.</p>
+  <p>Before running anything: count the FLOPs, divide by the GPU's peak, and get the ceiling<sup class="fr">4</sup>.<span class="sn"><sup>4</sup> The usual shortcut is 6 FLOPs per parameter per token (Kaplan et al., 2020), which ignores attention. At 4096 tokens on a 1.7B model, attention is a real slice of the work, which is why it's counted separately here.</span></p>
   <table>
     <thead><tr><th>Part</th><th class="n">Params</th><th>Note</th></tr></thead>
     <tbody>
@@ -46,7 +76,7 @@ td{border-bottom:1px solid var(--rule);padding:.3em .8em .3em 0;vertical-align:t
       <tr><td>40%</td><td class="n">30,104</td><td class="n">1,089 ms</td></tr>
     </tbody>
   </table>
-  <p>Peak = 989 TFLOPS dense BF16. Memory: fp32 weights (4 B) + fp32 grads (4 B) + Adam's two moments (8 B) = 16 B/param = 25.6 GiB before a single activation.</p>
+  <p>Peak = 989 TFLOPS dense BF16. Memory: fp32 weights (4 B) + fp32 grads (4 B) + Adam's two moments (8 B) = 16 B/param = 25.6 GiB before a single activation<sup class="fr">5</sup>.<span class="sn"><sup>5</sup> The same accounting the ZeRO paper (Rajbhandari et al., 2020) starts from. FSDP is essentially ZeRO stage 3: it shards all 16 bytes per parameter across GPUs and gathers each layer only when it's needed.</span></p>
 
   
   <h2>The sweep: checkpointing × batch size</h2>
@@ -64,7 +94,7 @@ td{border-bottom:1px solid var(--rule);padding:.3em .8em .3em 0;vertical-align:t
     <h3>What it showed</h3>
     <p>Memory is predictable. Every mode has the same ~31 GiB fixed cost (25.6 GiB of weights and optimizer state, plus ~5 GiB of CUDA context and workspaces), leaving ~48 GiB for activations. Max LBS ≈ 48 GiB ÷ memory per sequence: 5.8, 9.6 and 56, against 4, 8 and 48 measured.</p>
     <p>Bigger batches are faster, until the GPU is saturated. 18–19k tok/s at LBS 1 rises to 29–31k. Full-AC flattens past LBS 16 and doesn't improve as it fills memory.</p>
-    <p>Full-AC looked only ~10% slower than none at the same LBS, although it redoes 29% more matmul work. That puzzle sent us to the profiler.</p>
+    <p>Full-AC looked only ~10% slower than none at the same LBS, although it redoes 29% more matmul work. That puzzle sent us to the profiler<sup class="fr">6</sup>.<span class="sn"><sup>6</sup> Recomputation is cheap when the GPU is already waiting: extra matmuls fill idle gaps instead of lengthening the step. Selective checkpointing (Korthikanti et al., 2022) goes further, recomputing only the parts of attention that are memory-heavy but cheap to redo.</span></p>
   
 
   
@@ -94,7 +124,7 @@ td{border-bottom:1px solid var(--rule);padding:.3em .8em .3em 0;vertical-align:t
 
   <h3>Where the GPU's time goes now (735 ms of kernels)</h3>
   
-  <p>Why small batches are inefficient (the "worst" trace, LBS 1): the optimizer costs 23.5 ms per step whatever the batch size. At LBS 1 that's 15% of GPU time; at LBS 8, 3%. Matmuls are only 38% of kernel time at LBS 1. With few tokens per step, fixed per-step costs dominate.</p>
+  <p>Why small batches are inefficient (the "worst" trace, LBS 1): the optimizer costs 23.5 ms per step whatever the batch size<sup class="fr">7</sup>.<span class="sn"><sup>7</sup> A quiet argument for larger per-GPU batches, and for fused optimizer kernels: a fixed per-step cost only shrinks relative to more tokens.</span> At LBS 1 that's 15% of GPU time; at LBS 8, 3%. Matmuls are only 38% of kernel time at LBS 1. With few tokens per step, fixed per-step costs dominate.</p>
 
   
   <h2>Many GPUs: who holds what, and what moves</h2>
@@ -147,11 +177,11 @@ td{border-bottom:1px solid var(--rule);padding:.3em .8em .3em 0;vertical-align:t
   </table>
   
     What the traces show (rank 0, step 19)
-    <p>FSDP: the compute stream is 99.5% busy over a 747 ms step. Meanwhile, on separate streams, <code>ncclDevKernel_AllGather</code> (~100 ms per step) and <code>ReduceScatter</code> (~125 ms per step) run alongside it. That's ~30% of the step spent communicating, almost all of it hidden. DDP shows the same picture with one kernel, <code>AllReduce</code>, at ~200 ms per step. The kernel names end in <code>f32</code>: gradients are averaged in fp32, so twice the bytes of bf16. The 2–6% that is lost is mostly compute and communication sharing the GPU, not idle time.</p>
+    <p>FSDP: the compute stream is 99.5% busy over a 747 ms step. Meanwhile, on separate streams, <code>ncclDevKernel_AllGather</code> (~100 ms per step) and <code>ReduceScatter</code> (~125 ms per step) run alongside it<sup class="fr">8</sup>.<span class="sn"><sup>8</sup> Overlap is the whole game in data parallelism. FSDP prefetches the next layer's all-gather while the current layer computes. When that works, communication is free; when it doesn't, it's the first thing to show up in a trace.</span> That's ~30% of the step spent communicating, almost all of it hidden. DDP shows the same picture with one kernel, <code>AllReduce</code>, at ~200 ms per step. The kernel names end in <code>f32</code>: gradients are averaged in fp32, so twice the bytes of bf16. The 2–6% that is lost is mostly compute and communication sharing the GPU, not idle time.</p>
   
 
   <h3>Part B: Qwen3-30B-A3B, a mixture of experts</h3>
-  <p>30.5 B parameters, but each token only uses 3.0 B: 8 of 128 experts per layer, plus attention. 29 B of the parameters are experts. Compute scales with the 3 B active; memory and FSDP traffic scale with all 30.5 B. Under FSDP=4, each GPU holds 113.7 GiB of the 139.8 GiB just for weights, grads and optimizer, so only full AC at a small batch fits.</p>
+  <p>30.5 B parameters, but each token only uses 3.0 B: 8 of 128 experts per layer, plus attention. 29 B of the parameters are experts<sup class="fr">9</sup>.<span class="sn"><sup>9</sup> This mismatch is why expert parallelism exists. GShard (Lepikhin et al., 2020) and Switch Transformer (Fedus et al., 2021) keep each expert on one device and move tokens instead of weights. Whether that all-to-all traffic beats gathering weights is the comparison I'm running next.</span> Compute scales with the 3 B active; memory and FSDP traffic scale with all 30.5 B. Under FSDP=4, each GPU holds 113.7 GiB of the 139.8 GiB just for weights, grads and optimizer, so only full AC at a small batch fits.</p>
   
   <table>
     <thead><tr><th>Prediction</th><th>Why</th></tr></thead>
@@ -171,7 +201,7 @@ td{border-bottom:1px solid var(--rule);padding:.3em .8em .3em 0;vertical-align:t
       <tr><td>LBS 2</td><td class="n">6,863</td><td class="n">19.4%</td><td class="n">89.9%</td></tr>
     </tbody>
   </table>
-  <p>The first prediction held: doubling the batch gave +50%, far outside noise. Dense gained a few percent from the same change. The MoE does the same FSDP traffic whatever the batch size, so more tokens per step amortize it. MFU (12.9–19.4%) is a third of dense, below even the 20–35% predicted. The other predictions (EP vs FSDP, all-to-all waiting) are untested. EP and its comparison run need CUDA graphs off (<code>_nograph</code>): the all-to-all dispatcher syncs with the CPU, and torchtitan's graph check rejects that.</p>
+  <p>The first prediction held: doubling the batch gave +50%, far outside noise<sup class="fr">10</sup>.<span class="sn"><sup>10</sup> Run-to-run noise was about ±3%, measured by repeating one configuration three times. Without that baseline, a lot of the wins in a sweep like this would be noise.</span> Dense gained a few percent from the same change. The MoE does the same FSDP traffic whatever the batch size, so more tokens per step amortize it. MFU (12.9–19.4%) is a third of dense, below even the 20–35% predicted. The other predictions (EP vs FSDP, all-to-all waiting) are untested. EP and its comparison run need CUDA graphs off (<code>_nograph</code>): the all-to-all dispatcher syncs with the CPU, and torchtitan's graph check rejects that.</p>
 
   <h3>What to look for in the multi-GPU traces</h3>
   <ol>
